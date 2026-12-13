@@ -6,6 +6,7 @@ import { h, icon } from '../dom';
 import { store } from '../store';
 import { Page, badge, card, dot, flash, navRow, navigate, section, switchTab, today } from '../ui';
 import { exchangePage, personsSetupPage } from './data';
+import { excelPage } from './excel';
 import { emergencyCard } from './emergency';
 import { personPage, sectionPage } from './folder';
 import { printPage } from './print';
@@ -50,6 +51,7 @@ function welcome(): HTMLElement {
       h('h2', { class: 'center' }, 'Willkommen'),
       h('p', { class: 'sub center' }, 'Der Notfallordner beantwortet die Frage: „Was muss der andere wissen, wenn mir etwas passiert?“ – Vollmachten, Kontakte, Konten, Versicherungen, Verträge, digitaler Nachlass, Wünsche und Checklisten für den Ernstfall.')),
     h('button', { class: 'primary', onclick: () => navigate(personsSetupPage()) }, icon('people'), ' Personen anlegen'),
+    h('button', { class: 'secondary', onclick: () => navigate(excelPage()) }, icon('download'), ' Aus Excel-Datei übernehmen'),
     h('button', { class: 'secondary', onclick: () => navigate(exchangePage()) }, icon('sync'), ' Daten vom anderen iPhone übernehmen'),
     h('p', { class: 'caption pad' }, 'Tipp: Nicht alles auf einmal. Am wichtigsten sind die Notfallinfos, die Kontakte für den Notfall und die Vorsorgedokumente.'));
 }

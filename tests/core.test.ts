@@ -6,6 +6,9 @@ import { decryptExchange, encryptExchange } from '../src/core/exchange';
 import { mergeData } from '../src/core/merge';
 import { Directive, Entry, NotfallData, Person, emptyData } from '../src/core/model';
 import { REVIEW_ID, directiveLevel, overallLevel, personItems, progress, reviewDue, sharedItems } from '../src/core/summary';
+import { matchBloodType, matchDirective, matchOption, planImport } from '../src/core/xlsximport';
+import type { Entry as XEntry, Person as XPerson } from '../src/core/model';
+import { emptyData as xEmpty } from '../src/core/model';
 
 const tests: [string, () => void | Promise<void>][] = [];
 const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
@@ -103,6 +106,76 @@ test('Austauschdatei: verschlüsselt und nur mit Passwort lesbar', async () => {
   assert.deepEqual(await decryptExchange(text, 'geheim123'), data);
   await assert.rejects(decryptExchange(text, 'falsch123'), /Falsches/);
   await assert.rejects(decryptExchange('{"format":"fristen-austausch"}', 'x'), /keine Austauschdatei/);
+});
+
+// ---------- Excel-Import (erfundene Daten) ----------
+
+const xt = (name: string, rows: (string | number | null)[][]) => ({ name, rows: rows.map((r) => r.map((v) => (v === null ? (undefined as unknown as null) : v))) });
+const notfallTables = () => [
+  xt('Anleitung', [['Text']]),
+  xt('Personen', [['Name', 'Vollständiger Name', 'Geburtsdatum', 'Rentenversicherungsnummer', 'Blutgruppe', 'Telefon Hausarzt', 'Hausarzt'],
+    ['Anna', 'Anna Beispiel', '02.04.1963', '12 020463 X 001', 'A+', '0000 111', 'Dr. Erfunden']]),
+  xt('Kontakte', [['Name', 'Person', 'Rolle', 'Beziehung / Firma', 'Telefon', 'Hinweis'],
+    ['Ben Beispiel', 'Anna', 'Im Notfall', 'Ehepartner', 1234567, 'erfunden'], ['Praxis Muster', '', 'Hausarzt', null, null, null]]),
+  xt('Versicherungen', [['Gesellschaft / Träger', 'Person', 'Art', 'Vertrags- / Versicherungsnummer', 'Im Todesfall'],
+    ['Muster Leben', 'Anna', 'Lebensversicherung', 'LV-1', 'melden'], ['Neue Kasse', '', 'Exotisch', null, null]]),
+  xt('Vorsorge', [['Person', 'Dokument', 'Status', 'Datum', 'Original liegt', 'Bevollmächtigt', 'Registriert (ja/nein)'],
+    ['Anna', 'Vorsorgevollmacht', 'vorhanden', '01.02.2024', 'Schrank', 'Ben', 'ja'], ['Anna', 'Patientenverfügung', null, null, null, null, null]]),
+  xt('Wünsche', [['Person', 'Überschrift', 'Bestattung'], ['Anna', null, 'Seebestattung']]),
+];
+
+test('Excel: Auswahlwerte und Blutgruppen deuten', () => {
+  assert.equal(matchOption('oder-Konto', ['Einzelkonto', 'Gemeinschaftskonto (oder-Konto)']), 'Gemeinschaftskonto (oder-Konto)');
+  assert.equal(matchOption('Eigener Text', ['A', 'B']), 'Eigener Text');
+  assert.equal(matchBloodType('0 neg'), '0 Rh−');
+  assert.equal(matchBloodType('AB+'), 'AB Rh+');
+  assert.equal(matchDirective('Testament'), 'testament');
+});
+
+test('Excel: Personen, Abschnitte und Vorsorge übernehmen', () => {
+  const plan = planImport(notfallTables() as never, xEmpty());
+  const anna = (plan.upserts.persons as XPerson[]).find((p) => p.name === 'Anna')!;
+  assert.equal(anna.fullName, 'Anna Beispiel');
+  assert.equal(anna.birthDate, '1963-04-02');
+  assert.equal(anna.bloodType, 'A Rh+');
+  assert.equal(anna.doctorPhone, '0000 111');
+  assert.equal(anna.doctor, 'Dr. Erfunden');
+  assert.equal(anna.pensionNo, '12 020463 X 001');
+  const entries = plan.upserts.entries as XEntry[];
+  assert.equal(entries.length, 5);
+  const ben = entries.find((e) => e.title === 'Ben Beispiel')!;
+  assert.equal(ben.section, 'kontakte');
+  assert.equal(ben.personId, anna.id);
+  assert.equal(ben.fields.role, 'Im Notfall zuerst anrufen');
+  assert.equal(ben.fields.phone, '1234567');
+  assert.equal(entries.find((e) => e.title === 'Praxis Muster')!.personId, undefined);
+  const lv = entries.find((e) => e.title === 'Muster Leben')!;
+  assert.equal(lv.fields.afterDeath, 'melden – Leistung beantragen');
+  assert.equal(entries.find((e) => e.title === 'Neue Kasse')!.fields.type, 'Exotisch');
+  const wish = entries.find((e) => e.section === 'wuensche')!;
+  assert.equal(wish.title, 'Meine Wünsche');
+  assert.equal(wish.fields.burial, 'Seebestattung');
+  assert.equal(plan.upserts.directives.length, 1);
+  assert.equal(plan.upserts.directives[0].id, `${anna.id}:vorsorgevollmacht`);
+  assert.ok(plan.warnings.some((w) => w.includes('Patientenverfügung (Anna)')));
+});
+
+test('Excel: erneutes Übernehmen ohne Doppelungen, eigene Einträge bleiben', () => {
+  const data = xEmpty();
+  const plan = planImport(notfallTables() as never, data);
+  for (const c of ['persons', 'entries', 'directives'] as const) (data[c] as unknown[]).push(...plan.upserts[c].map((r) => ({ ...r, updatedAt: 1 })));
+  data.entries.push({ id: 'eigen', updatedAt: 1, section: 'kontakte', title: 'In der App', fields: {} });
+  const again = planImport(notfallTables() as never, data);
+  assert.equal(again.stats.entries.unchanged, 5);
+  assert.equal(again.stats.entries.added + again.stats.entries.updated + again.stats.entries.removed, 0);
+  const tables = notfallTables();
+  tables[2].rows.splice(2, 1); // Praxis Muster aus der Datei gelöscht
+  const third = planImport(tables as never, data);
+  assert.equal(third.stats.entries.removed, 1);
+  assert.ok(!third.removals.entries.includes('eigen'));
+  // Ohne Blatt „Kontakte“ wird dort nichts entfernt
+  const fourth = planImport(notfallTables().filter((t) => t.name !== 'Kontakte') as never, data);
+  assert.equal(fourth.stats.entries.removed, 0);
 });
 
 let failed = 0;

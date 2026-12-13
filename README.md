@@ -17,6 +17,16 @@ etwas passiert?“
 Abschnitte und Vorsorgedokumente: `src/core/catalog.ts`, Checklisten: `src/core/checklists.ts`, Vollständigkeit: `src/core/summary.ts`.
 Stand der Hinweise: Dezember 2026. Keine Rechtsberatung.
 
+**Excel-Import (wie bei der Renten- und der Gesundheits-App):** *Daten → Aus Excel-Datei übernehmen* liest eine .xlsx-Datei,
+z. B. `Notfallordner.xlsx` aus Google Drive (Dateiauswahl → Durchsuchen → Drive). Erkannt werden die Blätter **Personen**
+(Notfallinfos), je ein Blatt pro Abschnitt – **Kontakte, Konten, Versicherungen, Verträge, Besitz, Digital, Dokumente, Wünsche** –
+und **Vorsorge** (Person, Dokument, Status, Datum, Original liegt, Bevollmächtigt, Registriert). Die Spalten heißen wie die Felder
+in der App, dazu „Person“ (leer = gemeinsam) und „Hinweis“; Auswahlwerte werden der passenden Option zugeordnet. Die App zeigt
+vorher, was neu, geändert oder entfernt wird. Jede Zeile bekommt eine feste ID – erneutes Übernehmen erzeugt keine Doppelungen,
+in der Datei gelöschte Zeilen verschwinden auch in der App (nur in Abschnitten, deren Blatt in der Datei steht), direkt in der App
+angelegte Einträge bleiben unberührt (`src/core/xlsximport.ts`). Leere Zellen bei Personen ändern nichts. Die Datei wird nur auf
+dem iPhone gelesen.
+
 **Ausdruck:** der ganze Ordner als Papierfassung (für den Fall, dass niemand an die iPhones kommt) und eine Notfallkarte in
 Scheckkartengröße fürs Portemonnaie.
 
