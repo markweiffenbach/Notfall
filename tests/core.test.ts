@@ -1,0 +1,114 @@
+// Tests des Rechenkerns – ausschließlich mit erfundenen Daten.
+import assert from 'node:assert/strict';
+import { DIRECTIVES, SECTIONS } from '../src/core/catalog';
+import { CHECKLISTS, checkId } from '../src/core/checklists';
+import { decryptExchange, encryptExchange } from '../src/core/exchange';
+import { mergeData } from '../src/core/merge';
+import { Directive, Entry, NotfallData, Person, emptyData } from '../src/core/model';
+import { REVIEW_ID, directiveLevel, overallLevel, personItems, progress, reviewDue, sharedItems } from '../src/core/summary';
+
+const tests: [string, () => void | Promise<void>][] = [];
+const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
+
+const TODAY = '2026-12-13';
+const anna: Person = { id: 'p1', updatedAt: 1, name: 'Anna' };
+let n = 0;
+const entry = (o: Partial<Entry>): Entry => ({ id: 'e' + ++n, updatedAt: 1, section: 'kontakte', title: 'X', fields: {}, ...o });
+const dir = (o: Partial<Directive>): Directive => ({ id: 'd' + ++n, updatedAt: 1, personId: 'p1', typeId: 'vorsorgevollmacht', status: 'vorhanden', location: 'Ordner', ...o });
+
+test('Katalog: eindeutige IDs, Felder vollständig', () => {
+  const ids = new Set(SECTIONS.map((s) => s.id));
+  assert.equal(ids.size, SECTIONS.length);
+  for (const s of SECTIONS) {
+    assert.equal(new Set(s.fields.map((f) => f.key)).size, s.fields.length, s.id);
+    for (const k of s.subtitle) assert.ok(s.fields.some((f) => f.key === k), `${s.id}: ${k}`);
+    for (const f of s.fields) if (f.type === 'select') assert.ok(f.options?.length, `${s.id}.${f.key}`);
+  }
+  assert.equal(new Set(DIRECTIVES.map((d) => d.id)).size, DIRECTIVES.length);
+});
+
+test('Checklisten: eindeutige Punkte, Verweise zeigen auf vorhandene Daten', () => {
+  for (const c of CHECKLISTS) {
+    const items = c.phases.flatMap((p) => p.items);
+    assert.equal(new Set(items.map((i) => i.id)).size, items.length, c.id);
+    for (const i of items) {
+      const l = i.link;
+      if (!l) continue;
+      if (l.kind === 'section') {
+        const s = SECTIONS.find((x) => x.id === l.section);
+        assert.ok(s, `${c.id}.${i.id}: Abschnitt ${l.section}`);
+        const typeOpts = s!.fields.find((f) => f.key === 'type')?.options ?? [];
+        for (const t of l.type ?? []) assert.ok(typeOpts.includes(t), `${c.id}.${i.id}: Art „${t}“`);
+        if (l.afterDeath) assert.ok(s!.fields.find((f) => f.key === 'afterDeath')?.options?.includes(l.afterDeath), `${c.id}.${i.id}: ${l.afterDeath}`);
+      }
+      if (l.kind === 'directives') for (const t of l.types) assert.ok(DIRECTIVES.some((d) => d.id === t), t);
+      if (l.kind === 'contacts' && l.role) assert.ok(SECTIONS[0].fields[0].options!.includes(l.role), l.role);
+    }
+  }
+  assert.equal(checkId('todesfall', 'arzt'), 'todesfall:arzt');
+});
+
+test('Vorsorgedokument: Stand und Überprüfung', () => {
+  assert.equal(directiveLevel(undefined, 2, TODAY).level, 'bad');
+  assert.equal(directiveLevel(dir({ status: 'in-arbeit' }), 2, TODAY).level, 'open');
+  assert.equal(directiveLevel(dir({ status: 'nicht-noetig' }), 2, TODAY).level, 'neutral');
+  assert.equal(directiveLevel(dir({ date: '2025-06-01' }), 2, TODAY).level, 'ok');
+  assert.equal(directiveLevel(dir({ date: '2023-06-01' }), 2, TODAY).level, 'warn');
+  assert.equal(directiveLevel(dir({ location: '' }), 2, TODAY).level, 'warn');
+});
+
+test('Vollständigkeit je Person', () => {
+  let items = personItems(anna, [], [], TODAY);
+  assert.deepEqual(items.map((i) => i.level), ['warn', 'bad', 'warn']);
+  const full: Person = { ...anna, doctor: 'Dr. Muster', healthInsurer: 'AOK', allergies: 'keine bekannt' };
+  const ds = ['vorsorgevollmacht', 'patientenverfuegung', 'testament', 'kontovollmacht'].map((typeId) => dir({ typeId, date: '2026-01-01' }));
+  items = personItems(full, [entry({ section: 'wuensche', personId: 'p1' })], ds, TODAY);
+  assert.equal(overallLevel(items), 'ok');
+  assert.deepEqual(progress(items), { done: 3, total: 3 });
+  // Ein fehlendes Kerndokument
+  items = personItems(full, [], ds.slice(1), TODAY);
+  assert.match(items[1].detail, /Vorsorgevollmacht/);
+  assert.equal(items[1].level, 'warn');
+});
+
+test('Gemeinsame Abschnitte', () => {
+  let items = sharedItems([]);
+  assert.equal(items[0].level, 'bad');
+  items = sharedItems([entry({ fields: { role: 'Familie' } })]);
+  assert.equal(items[0].level, 'warn');
+  items = sharedItems([entry({ fields: { role: 'Im Notfall zuerst anrufen' } }), entry({ section: 'konten', title: 'Bank' })]);
+  assert.equal(items[0].level, 'ok');
+  assert.equal(items.find((i) => i.id === 'konten')!.level, 'ok');
+  assert.ok(!items.some((i) => i.id === 'wuensche'), 'Wünsche zählen je Person');
+});
+
+test('Jährliche Überprüfung', () => {
+  assert.equal(reviewDue([], TODAY).due, true);
+  assert.equal(reviewDue([{ id: REVIEW_ID, updatedAt: 1, done: true, date: '2026-03-01' }], TODAY).due, false);
+  assert.equal(reviewDue([{ id: REVIEW_ID, updatedAt: 1, done: true, date: '2025-11-01' }], TODAY).due, true);
+});
+
+test('Zusammenführen: Haken und Einträge beider iPhones', () => {
+  const a: NotfallData = { ...emptyData(), checks: [{ id: 'todesfall:arzt', updatedAt: 1, done: true }], entries: [entry({ id: 'k', title: 'alt', updatedAt: 1 })] };
+  const b: NotfallData = { ...emptyData(), checks: [{ id: 'todesfall:arzt', updatedAt: 2, done: false }], entries: [entry({ id: 'k', title: 'neu', updatedAt: 3 })] };
+  const { data } = mergeData(a, b);
+  assert.equal(data.checks[0].done, false);
+  assert.equal(data.entries[0].title, 'neu');
+});
+
+test('Austauschdatei: verschlüsselt und nur mit Passwort lesbar', async () => {
+  const data: NotfallData = { ...emptyData(), persons: [{ ...anna, medication: 'Ramipril' }] };
+  const text = await encryptExchange(data, 'geheim123', 100_000);
+  assert.ok(!text.includes('Ramipril'));
+  assert.deepEqual(await decryptExchange(text, 'geheim123'), data);
+  await assert.rejects(decryptExchange(text, 'falsch123'), /Falsches/);
+  await assert.rejects(decryptExchange('{"format":"fristen-austausch"}', 'x'), /keine Austauschdatei/);
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try { await fn(); console.log('✓', name); }
+  catch (e) { failed++; console.error('✗', name); console.error(e); }
+}
+console.log(failed ? `${failed} Test(s) fehlgeschlagen` : `Alle ${tests.length} Tests bestanden`);
+if (failed) process.exit(1);
