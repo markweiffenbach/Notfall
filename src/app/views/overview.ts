@@ -19,6 +19,7 @@ export const overviewPage = (): Page => ({
     const shared = sharedItems(store.entries);
     const review = reviewDue(store.checks, t);
     return h('div', { class: 'page stack' },
+      backupBanner(),
       emergencyCard(),
       ...store.persons.map((p) => {
         const items = personItems(p, store.entries, store.directives, t);
@@ -56,3 +57,13 @@ function welcome(): HTMLElement {
     h('p', { class: 'caption pad' }, 'Tipp: Nicht alles auf einmal. Am wichtigsten sind die Notfallinfos, die Kontakte für den Notfall und die Vorsorgedokumente.'));
 }
 
+
+/** Erinnerung an die Sicherung: Ohne Sicherung wären die Daten beim Löschen der App oder Verlust des iPhones weg. */
+function backupBanner(): HTMLElement | null {
+  if (!store.backupDue()) return null;
+  const days = store.daysSinceBackup();
+  return h('button', { class: 'banner warn backup-banner', onclick: () => navigate(exchangePage()) }, icon('archive', 'icon big'),
+    h('div', { class: 'grow' }, h('div', { class: 'strong' }, days === null ? 'Noch keine Sicherung' : `Letzte Sicherung vor ${days} Tagen`),
+      h('p', { class: 'sub' }, 'Die Daten liegen nur auf diesem iPhone. Jetzt eine verschlüsselte Sicherung per AirDrop ans andere iPhone senden oder in „Dateien“ sichern.')),
+    icon('back', 'icon chevron'));
+}
