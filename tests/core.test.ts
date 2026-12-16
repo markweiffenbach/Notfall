@@ -6,7 +6,8 @@ import { decryptExchange, encryptExchange } from '../src/core/exchange';
 import { mergeData } from '../src/core/merge';
 import { Directive, Entry, NotfallData, Person, emptyData } from '../src/core/model';
 import { REVIEW_ID, directiveLevel, overallLevel, personItems, progress, reviewDue, sharedItems } from '../src/core/summary';
-import { matchBloodType, matchDirective, matchOption, planImport } from '../src/core/xlsximport';
+import { matchBloodType, matchDirective, matchOption, overwrittenSince, planImport, readTables } from '../src/core/xlsximport';
+import { exportXlsx } from '../src/core/xlsxexport';
 import type { Entry as XEntry, Person as XPerson } from '../src/core/model';
 import { emptyData as xEmpty } from '../src/core/model';
 
@@ -176,6 +177,33 @@ test('Excel: erneutes Übernehmen ohne Doppelungen, eigene Einträge bleiben', (
   // Ohne Blatt „Kontakte“ wird dort nichts entfernt
   const fourth = planImport(notfallTables().filter((t) => t.name !== 'Kontakte') as never, data);
   assert.equal(fourth.stats.entries.removed, 0);
+});
+
+test('Excel-Export: zurück übernehmen ohne Änderungen, Löschen und Überschreiben erkennen', async () => {
+  const data = xEmpty();
+  const plan = planImport(notfallTables() as never, data);
+  for (const c of ['persons', 'entries', 'directives'] as const) (data[c] as unknown[]).push(...plan.upserts[c].map((r) => ({ ...r, updatedAt: 1 })));
+  const anna = data.persons.find((p) => p.name === 'Anna')!;
+  data.entries.push({ id: 'eigen', updatedAt: 1, section: 'konten', personId: anna.id, title: 'Tagesgeld', fields: { iban: 'DE00 0000 0000 0000 0000 00', type: 'Tagesgeldkonto' }, note: 'erfunden & <Test>' });
+  data.directives.push({ id: `${anna.id}:testament`, updatedAt: 1, personId: anna.id, typeId: 'testament', status: 'in-arbeit', date: '2025-02-28', registered: false });
+  const bytes = exportXlsx(data, TODAY);
+  const tables = await readTables(bytes);
+  assert.ok(tables.some((t) => t.name === 'Konten & Depots'));
+  const back = planImport(tables, data);
+  for (const c of ['persons', 'entries', 'directives'] as const) {
+    assert.equal(back.upserts[c].length + back.removals[c].length, 0, `${c}: ${JSON.stringify(back.upserts[c])} ${back.removals[c]}`);
+  }
+  assert.equal(back.stats.entries.unchanged, 6);
+  // Die in der App angelegte Zeile in Excel gelöscht → wird entfernt
+  const konten = tables.find((t) => t.name === 'Konten & Depots')!;
+  const without = tables.map((t) => (t === konten ? { ...t, rows: t.rows.filter((r) => !r.includes('eigen')) } : t));
+  const del = planImport(without, data);
+  assert.deepEqual(del.removals.entries, ['eigen']);
+  // Inzwischen in der App geändert → Warnung vor dem Überschreiben
+  const changed = { ...data, entries: data.entries.map((e) => (e.id === 'eigen' ? { ...e, updatedAt: 500, title: 'Tagesgeld neu' } : e)) };
+  const warn = overwrittenSince(planImport(tables, changed), changed, 100);
+  assert.deepEqual(warn, ['Konten: Tagesgeld neu – in der App geändert']);
+  assert.deepEqual(overwrittenSince(planImport(tables, changed), changed, 600), []);
 });
 
 let failed = 0;

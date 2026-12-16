@@ -179,6 +179,8 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
     return `xl-${prefix}-` + stableHash(n > 1 ? `${key}#${n}` : key);
   };
   const freshEntries: Draft<Entry>[] = [];
+  const usedIds = new Set<string>();
+  const fullSections = new Set<string>();
   const freshDirectives: Draft<Directive>[] = [];
 
   // ---- Ordner-Abschnitte ----
@@ -191,6 +193,7 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
     const fieldLabels = s.fields.map((f) => ({ key: f.key, n: norm(f.label) }));
     const titleN = norm(s.titleLabel);
     const found = findHeader(t.rows, (h) => {
+      if (/^id\b/.test(h)) return 'id';
       if (/^(person|fuer wen|wer\b|gehoert zu)/.test(h)) return 'person';
       if (/^(hinweis|notiz|bemerkung)/.test(h)) return 'note';
       if (h === titleN) return 'title';
@@ -202,9 +205,11 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
     }, s.perPerson ? ['person'] : ['title']);
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalte „${s.perPerson ? 'Person' : s.titleLabel}“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
+    // Aus der App exportierte Datei (mit ID-Spalte): Sie enthält den ganzen Abschnitt – fehlende Zeilen wurden gelöscht
+    if (H.id !== undefined) fullSections.add(s.id);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r] ?? [];
-      if (!row.some((v) => v !== undefined && v !== null && text(v) !== '')) continue;
+      if (!row.some((v, i) => i !== H.id && v !== undefined && v !== null && text(v) !== '')) continue;
       const person = personOf(row[H.person]);
       const where = `${s.short}, Zeile ${r + 1}`;
       if (s.perPerson && !person) { warnings.push(`${where}: keine Person angegeben – Zeile übersprungen.`); continue; }
@@ -217,8 +222,13 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
         if (!raw) continue;
         fields[f.key] = f.type === 'select' && f.options ? matchOption(raw, f.options) : raw;
       }
+      const derived = idFor('e', `${s.id}|${person ? norm(person.name) : '*'}|${norm(title)}`);
+      // ID aus der Datei, sonst aus Abschnitt, Person und Bezeichnung (eine kopierte Zeile mit doppelter ID wird neu angelegt)
+      const given = H.id !== undefined ? rawText(row[H.id]) : '';
+      const id = given && !usedIds.has(given) ? given : derived;
+      usedIds.add(id);
       freshEntries.push({
-        id: idFor('e', `${s.id}|${person ? norm(person.name) : '*'}|${norm(title)}`),
+        id,
         section: s.id, personId: person?.id, title, fields, note: text(row[H.note]) || undefined,
       });
     }
@@ -290,7 +300,9 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
       if (!r.deleted && mayRemove(r) && !seen.has(r.id)) { removals[c].push(r.id); stats[c].removed++; }
     }
   };
-  if (sheets.has('entries')) diff('entries', freshEntries, (r) => isImported(r.id) && sections.has((r as Entry).section));
+  if (sheets.has('entries')) {
+    diff('entries', freshEntries, (r) => sections.has((r as Entry).section) && (isImported(r.id) || fullSections.has((r as Entry).section)));
+  }
   // Vorsorgedokumente werden nie entfernt – sie tragen dieselbe ID wie in der App angelegte.
   if (sheets.has('directives')) diff('directives', freshDirectives, () => false);
 
@@ -302,3 +314,29 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
 
 export const hasChanges = (plan: ImportPlan) =>
   Object.values(plan.upserts).some((l) => l.length) || Object.values(plan.removals).some((l) => l.length);
+
+/** Datensätze, die seit `since` in der App geändert, angelegt oder gelöscht wurden und die der Import überschreiben oder entfernen würde. */
+export function overwrittenSince(plan: ImportPlan, current: NotfallData, since: number): string[] {
+  const out: string[] = [];
+  const label = (c: Collection, r: Rec): string => {
+    if (c === 'persons') return `Person ${(r as Person).name}`;
+    if (c === 'directives') {
+      const d = r as Directive;
+      return `${directiveLabel(d.typeId)} (${current.persons.find((p) => p.id === d.personId)?.name ?? '?'})`;
+    }
+    const e = r as Entry;
+    return `${SECTIONS.find((s) => s.id === e.section)?.short ?? 'Eintrag'}: ${e.title}`;
+  };
+  for (const c of COLLECTIONS) {
+    const list = current[c] as Rec[];
+    for (const rec of plan.upserts[c]) {
+      const old = list.find((r) => r.id === rec.id);
+      if (old && old.updatedAt > since) out.push(old.deleted ? `${label(c, rec)} – in der App gelöscht, käme zurück` : `${label(c, old)} – in der App geändert`);
+    }
+    for (const id of plan.removals[c]) {
+      const old = list.find((r) => r.id === id);
+      if (old && old.updatedAt > since) out.push(`${label(c, old)} – in der App angelegt oder geändert, würde entfernt`);
+    }
+  }
+  return out;
+}

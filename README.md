@@ -27,6 +27,12 @@ in der Datei gelöschte Zeilen verschwinden auch in der App (nur in Abschnitten,
 angelegte Einträge bleiben unberührt (`src/core/xlsximport.ts`). Leere Zellen bei Personen ändern nichts. Die Datei wird nur auf
 dem iPhone gelesen.
 
+**Excel-Export (Excel als Datenbank):** *Daten → Excel-Datei übernehmen oder sichern → Als Excel-Datei sichern* schreibt den
+ganzen Ordner als `Notfallordner.xlsx` im selben Aufbau wie der Import (`src/core/xlsxexport.ts`, `src/core/xlsxwrite.ts`) – auch
+in der App angelegte oder geänderte Einträge. Die Spalte „ID (nicht ändern)“ verbindet jede Zeile mit dem Eintrag in der App; bei
+einer solchen Datei gilt sie als vollständig, in Excel gelöschte Zeilen werden beim Übernehmen auch in der App entfernt. Vor dem
+Übernehmen warnt die App, wenn seit dem letzten Abgleich in der App bearbeitete Einträge überschrieben oder entfernt würden.
+
 **Ausdruck:** der ganze Ordner als Papierfassung (für den Fall, dass niemand an die iPhones kommt) und eine Notfallkarte in
 Scheckkartengröße fürs Portemonnaie.
 
