@@ -5,7 +5,7 @@
 import { DIRECTIVES, SECTIONS, STATUS_LABEL } from './catalog';
 import type { Directive, Entry, NotfallData, Person } from './model';
 import { alive } from './model';
-import { XCell, XSheet, buildXlsx } from './xlsxwrite';
+import { XCell, XSheet, buildXlsx } from '../shared/xlsxwrite';
 
 export const ID_HEADER = 'ID (nicht ändern)';
 

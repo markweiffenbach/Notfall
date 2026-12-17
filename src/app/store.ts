@@ -3,7 +3,7 @@ import { decryptExchange, encryptExchange } from '../core/exchange';
 import { mergeData, MergeStats } from '../core/merge';
 import { COLLECTIONS, Check, Collection, Directive, Entry, NotfallData, Person, Rec, alive, emptyData, isNotfallData, uid } from '../core/model';
 import type { ImportPlan } from '../core/xlsximport';
-import { Vault } from './vault';
+import { Vault } from '../shared/vault';
 
 type Listener = () => void;
 /** Einstellungen nur dieses iPhones (werden nicht ausgetauscht). */
