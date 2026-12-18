@@ -4,6 +4,8 @@ import { CHECKLISTS } from '../../core/checklists';
 import { formatDE } from '../../core/dates';
 import type { Person } from '../../core/model';
 import { directiveOf } from '../../core/summary';
+import { brief } from '../../core/brief';
+import { block, columns, el, facts, note, pairs, preview, printSheet, sheet, table as psTable } from '../../shared/print';
 import { h, icon } from '../dom';
 import { store } from '../store';
 import { Page, card, externalUI, today } from '../ui';
@@ -83,6 +85,36 @@ export function walletCards(): HTMLElement {
   }));
 }
 
+/** Kurzfassung: das Wichtigste für Vertrauenspersonen auf höchstens zwei Seiten – ohne Nummern und Adressen. */
+export function briefSheet(): HTMLElement {
+  const b = brief({ persons: store.persons, entries: store.data?.entries ?? [], directives: store.directives });
+  const more = (n: number, what: string) => (n ? note(`… und ${n} weitere ${what} – siehe ganzer Ordner.`) : null);
+  const present = b.directives.filter((d) => d.status === 'vorhanden').length;
+  const first = b.contacts.find((c) => c.role === 'Im Notfall zuerst anrufen');
+  return sheet({ app: 'Notfallordner', title: 'Kurzfassung für den Ernstfall', subtitle: store.persons.map((p) => p.fullName || p.name).join(' & '), date: formatDE(today()) },
+    facts([
+      ['Zuerst anrufen', first ? `${first.name.replace(/ \(.*\)$/, '')} · ${first.phone}` : 'nicht erfasst', first ? '' : 'bad'],
+      ['Vorsorgedokumente vorhanden', `${present} von ${b.directives.length}`, present === b.directives.length ? 'good' : ''],
+      ['Ausführlich', 'ganzer Notfallordner'],
+    ]),
+    b.contacts.length ? block('Im Notfall anrufen', psTable(['Name', 'Rolle', 'Telefon'], b.contacts.map((c) => [c.name, c.role, el('span', { class: 'ps-nowrap' }, c.phone)]), []), more(b.moreContacts, 'Kontakte')) : null,
+    b.health.length ? block('Notfallinformationen', columns(...b.health.map((h) => el('div', null,
+      el('strong', null, h.person + (h.born ? ` · geb. ${formatDE(h.born)}` : '')), h.rows.length ? pairs(h.rows) : note('Keine Angaben erfasst.'))))) : null,
+    b.directives.length ? block('Vorsorgedokumente', psTable(['Person', 'Dokument', 'Stand', 'Original liegt', 'Bevollmächtigt'],
+      b.directives.map((d) => [d.person, d.label, el('span', { class: d.status === 'vorhanden' ? 'ps-good' : d.status === 'fehlt' || d.status === 'nicht erfasst' ? 'ps-bad' : '' },
+        (d.status === 'nicht erfasst' ? 'nicht erfasst' : STATUS_LABEL[d.status]) + (d.date ? ` (${formatDE(d.date)})` : '')), d.location, d.agents]), [])) : null,
+    b.documents.length ? block('Wo liegt was?', pairs(b.documents.map((d) => [d.title, d.where || '–'])), more(b.more.documents, 'Dokumente')) : null,
+    columns(
+      b.accounts.length ? block('Konten & Depots', psTable(['Konto', 'Vollmacht'], b.accounts.map((a) => [`${a.title}${a.type ? ` · ${a.type}` : ''} (${a.who})`, a.power || '–']), []), more(b.more.accounts, 'Konten')) : null,
+      b.insurances.length ? block('Versicherungen & Renten', psTable(['Vertrag', 'Im Todesfall'], b.insurances.map((i) => [`${i.title}${i.type ? ` · ${i.type}` : ''} (${i.who})`,
+        [i.afterDeath, i.beneficiary ? `für ${i.beneficiary}` : ''].filter(Boolean).join(', ') || '–']), []), more(b.more.insurances, 'Verträge')) : null),
+    columns(
+      b.contracts.length ? block('Verträge & Abos', psTable(['Vertrag', 'Im Todesfall'], b.contracts.map((c) => [`${c.title}${c.type ? ` · ${c.type}` : ''}`, c.afterDeath || '–']), []), more(b.more.contracts, 'Verträge')) : null,
+      b.digital.length ? block('Digitaler Nachlass', psTable(['Konto', 'Wunsch', 'Zugang'], b.digital.map((x) => [`${x.title} (${x.who})`, x.wish || '–', x.access || '–']), []), more(b.more.digital, 'Konten')) : null),
+    b.wishes.length ? block('Persönliche Wünsche', pairs(b.wishes.map((w) => [w.person, [w.burial, w.place].filter(Boolean).join(', ')]))) : null,
+    note('Bewusst ohne Konto-, Vertrags-, Steuer- und Versichertennummern. Alles Weitere steht im ganzen Ordner. Erstellt mit der App „Notfallordner“ – keine Rechtsberatung.'));
+}
+
 function printNow(content: HTMLElement) {
   document.querySelectorAll('.print-root').forEach((e) => e.remove());
   const root = h('div', { class: 'print-root' }, content);
@@ -103,8 +135,11 @@ export const printPage = (): Page => ({
       card(h('div', { class: 'card-title' }, 'Papierfassung für den echten Ordner'),
         h('p', { class: 'sub' }, 'Falls ihr beide nicht erreichbar seid, braucht eine Vertrauensperson den Ordner auf Papier. Ausdrucken, mit den Originalen (Vollmacht, Patientenverfügung) in einen Ordner legen und der Vertrauensperson sagen, wo er steht.'),
         h('p', { class: 'caption' }, 'Im Druckdialog lässt sich auch ein PDF erstellen (Teilen → „In Dateien sichern“). Ein PDF ist nicht verschlüsselt – nicht in Cloud oder E-Mail ablegen.')),
-      h('button', { class: 'primary', onclick: () => printNow(printDocument()) }, icon('printer'), ' Ganzen Ordner drucken'),
+      h('button', { class: 'primary', onclick: () => printSheet(briefSheet(), { onOpen: () => { externalUI.since = Date.now(); }, onClose: () => { externalUI.since = 0; } }) }, icon('printer'), ' Kurzfassung drucken (2 Seiten)'),
+      h('button', { class: 'secondary', onclick: () => printNow(printDocument()) }, icon('printer'), ' Ganzen Ordner drucken'),
       h('button', { class: 'secondary', onclick: () => printNow(walletCards()) }, icon('card'), ' Notfallkarten drucken'),
+      h('details', { class: 'disclosure-group' }, h('summary', null, 'Vorschau der Kurzfassung'), h('div', { class: 'group-body' }, preview(briefSheet()))),
+      h('p', { class: 'caption pad' }, 'Kurzfassung: das Wichtigste für eine Vertrauensperson – wen anrufen, Notfallinformationen, wo die Vorsorgedokumente liegen, was mit Konten und Verträgen geschehen soll. Ohne Konto- und Vertragsnummern.'),
       h('p', { class: 'caption pad' }, 'Notfallkarte: Scheckkartengröße zum Ausschneiden – für das Portemonnaie, mit Blutgruppe, Allergien, Medikamenten und Notfallkontakt. Vorschau:'),
       h('div', { class: 'print-preview' }, walletCards()),
       h('details', { class: 'disclosure-group' }, h('summary', null, 'Vorschau des ganzen Ordners'), h('div', { class: 'group-body print-preview' }, printDocument())));

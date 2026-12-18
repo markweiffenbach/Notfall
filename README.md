@@ -44,8 +44,10 @@ Notizen, Allergien, Medikamente, Blutgruppe, Notfallkontakte), jeweils zum Kopie
 Nach „Im Notfallpass eingetragen“ merkt sich die App je Feld eine Prüfsumme (keine Inhalte) und zeigt in der Übersicht, was sich
 seitdem geändert hat. Keine Versicherten-, Steuer- oder Kontonummern und keine Adresse – der Notfallpass ist ohne Code lesbar.
 
-**Ausdruck:** der ganze Ordner als Papierfassung (für den Fall, dass niemand an die iPhones kommt) und eine Notfallkarte in
-Scheckkartengröße fürs Portemonnaie.
+**Ausdruck:** eine **Kurzfassung auf höchstens zwei DIN-A4-Seiten** für Vertrauenspersonen (wen anrufen, Notfallinformationen, Vorsorgedokumente
+und wo sie liegen, was mit Konten, Versicherungen, Verträgen und digitalen Konten geschehen soll – bewusst ohne Konto-, Vertrags-, Steuer- und
+Versichertennummern und ohne Adressen; `src/core/brief.ts`), der ganze Ordner als Papierfassung (für den Fall, dass niemand an die iPhones kommt)
+und eine Notfallkarte in Scheckkartengröße fürs Portemonnaie.
 
 **Datenschutz** – wie bei der Renten- und der Gesundheits-App:
 

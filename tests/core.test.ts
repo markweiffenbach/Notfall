@@ -8,6 +8,7 @@ import { Directive, Entry, NotfallData, Person, emptyData } from '../src/core/mo
 import { REVIEW_ID, directiveLevel, overallLevel, personItems, progress, reviewDue, sharedItems } from '../src/core/summary';
 import { matchBloodType, matchDirective, matchOption, overwrittenSince, planImport, readTables } from '../src/core/xlsximport';
 import { exportXlsx } from '../src/core/xlsxexport';
+import { BRIEF_MAX, brief } from '../src/core/brief';
 import { fingerprint, medicalId, passItem, passState, vcard } from '../src/core/medicalid';
 import type { Entry as XEntry, Person as XPerson } from '../src/core/model';
 import { emptyData as xEmpty } from '../src/core/model';
@@ -264,6 +265,31 @@ test('Weitergabe aus der Gesundheits-App: nur Personenangaben, ähnliche Namen w
   assert.equal(anna.bloodType, 'A+', 'nicht weitergegebene Angaben bleiben');
   assert.equal(anna.doctor, 'Dr. Früher', 'leere Zelle ändert nichts');
   assert.ok(plan.warnings.some((w) => w.includes('Neu im Notfallordner: Ben Beispiel')));
+});
+
+test('Kurzfassung: Reihenfolge, Grenzen, keine Nummern', () => {
+  const p: Person = { ...anna, fullName: 'Anna Test', phone: '0170 1', bloodType: '0 Rh+', taxId: '12345678901', pensionNo: 'RV-999', healthInsurer: 'Testkasse', healthInsuranceNo: 'KV-777', address: 'Teststraße 1' };
+  const entries: Entry[] = [
+    entry({ title: 'Nachbar', fields: { role: 'Freunde / Nachbarn', phone: '0621 2' } }),
+    entry({ title: 'Bruder', fields: { role: 'Im Notfall zuerst anrufen', phone: '0170 3' } }),
+    entry({ title: 'Ohne Telefon', fields: { role: 'Familie' } }),
+    ...Array.from({ length: 12 }, (_, i) => entry({ section: 'konten', title: 'Konto ' + i, fields: { type: 'Girokonto', iban: 'DE00 1234 ' + i } })),
+    entry({ section: 'versicherungen', title: 'Hausrat', fields: { number: 'VS-1', afterDeath: 'kündigen' } }),
+    entry({ section: 'versicherungen', title: 'Risiko-LV', fields: { number: 'VS-2', afterDeath: 'melden – Leistung beantragen', beneficiary: 'Partner' } }),
+  ];
+  const b = brief({ persons: [p], entries, directives: [dir({}), dir({ typeId: 'organspende', status: 'nicht-noetig' })] });
+  assert.equal(b.contacts[0].name, 'Bruder');
+  assert.equal(b.contacts[1].name, 'Anna Test');
+  assert.ok(!b.contacts.some((c) => c.name === 'Ohne Telefon'));
+  assert.equal(b.accounts.length, BRIEF_MAX.accounts);
+  assert.equal(b.more.accounts, 12 - BRIEF_MAX.accounts);
+  assert.equal(b.insurances[0].title, 'Risiko-LV');
+  assert.ok(b.directives.some((d) => d.label === 'Vorsorgevollmacht' && d.status === 'vorhanden'));
+  assert.ok(b.directives.some((d) => d.status === 'nicht erfasst'));
+  assert.ok(!b.directives.some((d) => d.label.startsWith('Organspende')));
+  const text = JSON.stringify(b);
+  for (const secret of ['12345678901', 'RV-999', 'KV-777', 'Teststraße', 'DE00', 'VS-1', 'VS-2']) assert.ok(!text.includes(secret), secret);
+  assert.ok(text.includes('Testkasse'));
 });
 
 test('Notfallpass: Felder, Kontakte, Stand seit dem Eintragen', () => {
