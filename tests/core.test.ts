@@ -207,6 +207,64 @@ test('Excel-Export: zurück übernehmen ohne Änderungen, Löschen und Überschr
 });
 
 let failed = 0;
+test('Weitergabe aus der Versicherungs-App: nur eigene Einträge, gleiche Nummer wird ergänzt', () => {
+  const data = xEmpty();
+  // vorhanden: aus der eigenen Excel-Datei übernommen, von Hand angelegt (gleiche Nummer wie ein Vertrag der Versicherungs-App)
+  data.entries.push({ id: 'xl-e-alt', updatedAt: 1, section: 'versicherungen', title: 'Lebensversicherung Muster', fields: { number: 'LV-1' } });
+  data.entries.push({ id: 'hand', updatedAt: 1, section: 'versicherungen', title: 'Haftpflicht (von Hand)', fields: { number: 'HP 100', beneficiary: 'Partner' }, note: 'eigene Notiz' });
+  const handoff = (rows: unknown[][]) => [
+    { name: 'Weitergabe', rows: [['Weitergabe', ''], ['Von', 'Versicherungs-App'], ['An', 'Notfallordner']] },
+    { name: 'Versicherungen', rows: [['ID', 'Gesellschaft / Träger', 'Art', 'Vertrags- / Versicherungsnummer', 'Ansprechpartner / Telefon', 'Hinweis'], ...rows] },
+  ];
+  const r1 = ['c1', 'Muster Vers. – Haftpflicht', 'Privathaftpflicht', 'HP100', 'Hotline: 0800 1', 'Aus der Versicherungs-App'];
+  const r2 = ['c2', 'Muster Vers. – Hausrat', 'Hausrat', 'HR-200', '', 'Aus der Versicherungs-App'];
+  const plan = planImport(handoff([r1, r2]) as never, data);
+  assert.equal(plan.source, 'versicherungen');
+  assert.equal(plan.stats.entries.removed, 0, 'die alte Excel-Zeile bleibt');
+  assert.equal(plan.stats.entries.added, 1);
+  assert.equal(plan.stats.entries.updated, 1);
+  const twin = plan.upserts.entries.find((e) => e.id === 'hand') as XEntry;
+  assert.equal(twin.title, 'Haftpflicht (von Hand)');
+  assert.equal(twin.fields.beneficiary, 'Partner');
+  assert.equal(twin.fields.contact, 'Hotline: 0800 1');
+  assert.equal(twin.note, 'eigene Notiz');
+  const added = plan.upserts.entries.find((e) => e.id !== 'hand') as XEntry;
+  assert.equal(added.id, 'von-versicherungen:c2');
+  assert.equal(added.fields.type, 'Hausrat');
+  for (const e of plan.upserts.entries) { const i = data.entries.findIndex((x) => x.id === e.id); if (i >= 0) data.entries[i] = { ...(e as XEntry), updatedAt: 2 }; else data.entries.push({ ...(e as XEntry), updatedAt: 2 }); }
+  // Erneut: nichts Neues; Hausrat gibt es in der Versicherungs-App nicht mehr → nur dieser Eintrag wird entfernt
+  assert.equal(planImport(handoff([r1, r2]) as never, data).stats.entries.unchanged, 2);
+  const gone = planImport(handoff([r1]) as never, data);
+  assert.deepEqual(gone.removals.entries, ['von-versicherungen:c2']);
+  // Die eigene Excel-Datei mit ID-Spalte entfernt Weitergabe-Einträge nur, wie bisher bei vollständigen Blättern
+  const own = planImport([{ name: 'Versicherungen', rows: [['ID', 'Gesellschaft / Träger'], ['xl-e-alt', 'Lebensversicherung Muster']] }] as never, data);
+  assert.equal(own.source, null);
+});
+
+test('Weitergabe aus der Gesundheits-App: nur Personenangaben, ähnliche Namen werden zugeordnet', () => {
+  const data = xEmpty();
+  data.persons.push({ id: 'p1', updatedAt: 1, name: 'Anna', fullName: 'Anna Muster', bloodType: 'A+', allergies: 'alt', doctor: 'Dr. Früher' } as XPerson);
+  data.entries.push({ id: 'xl-e-1', updatedAt: 1, section: 'kontakte', title: 'Nachbarin', fields: {} });
+  const file = [
+    { name: 'Weitergabe', rows: [['Von', 'Gesundheits-App']] },
+    { name: 'Personen', rows: [['Name', 'Allergien', 'Vorerkrankungen', 'Medikamente', 'Hausarzt'],
+      ['Anna Muster', 'Penicillin (Hautausschlag)', 'Bluthochdruck', 'Ramipril, 5 mg', null],
+      ['Ben Beispiel', null, null, null, 'Dr. Neu']] },
+  ];
+  const plan = planImport(file as never, data);
+  assert.equal(plan.source, 'gesundheit');
+  assert.equal(plan.stats.entries.removed, 0);
+  assert.equal(plan.stats.persons.updated, 1);
+  assert.equal(plan.stats.persons.added, 1);
+  const anna = plan.upserts.persons.find((p) => p.id === 'p1') as XPerson;
+  assert.equal(anna.name, 'Anna');
+  assert.equal(anna.allergies, 'Penicillin (Hautausschlag)');
+  assert.equal(anna.medication, 'Ramipril, 5 mg');
+  assert.equal(anna.bloodType, 'A+', 'nicht weitergegebene Angaben bleiben');
+  assert.equal(anna.doctor, 'Dr. Früher', 'leere Zelle ändert nichts');
+  assert.ok(plan.warnings.some((w) => w.includes('Neu im Notfallordner: Ben Beispiel')));
+});
+
 for (const [name, fn] of tests) {
   try { await fn(); console.log('✓', name); }
   catch (e) { failed++; console.error('✗', name); console.error(e); }

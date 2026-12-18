@@ -33,6 +33,11 @@ in der App angelegte oder geänderte Einträge. Die Spalte „ID (nicht ändern)
 einer solchen Datei gilt sie als vollständig, in Excel gelöschte Zeilen werden beim Übernehmen auch in der App entfernt. Vor dem
 Übernehmen warnt die App, wenn seit dem letzten Abgleich in der App bearbeitete Einträge überschrieben oder entfernt würden.
 
+**Weitergabe aus anderen Apps:** Dateien mit dem Blatt „Weitergabe“ (aus der Versicherungs- oder Gesundheits-App) ändern nur
+Einträge, die aus dieser App stammen (ID `von-<app>:…`); eigene und aus der eigenen Excel-Datei übernommene Einträge bleiben
+unangetastet. Ein vorhandener Eintrag mit derselben Vertragsnummer wird ergänzt statt doppelt angelegt. Der Abgleich mit der eigenen
+Excel-Datei bleibt davon unberührt.
+
 **Ausdruck:** der ganze Ordner als Papierfassung (für den Fall, dass niemand an die iPhones kommt) und eine Notfallkarte in
 Scheckkartengröße fürs Portemonnaie.
 

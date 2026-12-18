@@ -10,8 +10,12 @@
 // • Leere Zellen bei Personen ändern nichts in der App.
 // • Fehlt eine früher übernommene Zeile in der Datei, wird sie auch in der App entfernt – aber nur für Abschnitte,
 //   deren Blatt in der Datei vorhanden ist. Direkt in der App angelegte Einträge bleiben immer unangetastet.
+// • Weitergabe aus einer anderen App (Blatt „Weitergabe“, src/shared/handoff.ts): Nur Einträge dieser Herkunft werden
+//   angelegt, geändert oder entfernt. Gibt es einen Eintrag mit derselben Vertragsnummer schon, wird er ergänzt statt
+//   doppelt angelegt.
 import { BLOOD_TYPES, DIRECTIVES, SECTIONS, STATUS_LABEL, SectionDef } from './catalog';
 import { COLLECTIONS } from './model';
+import { HandoffSource, handoffPrefix, isHandoffSheet, readHandoff } from '../shared/handoff';
 import type { Collection, Directive, DirectiveStatus, Entry, NotfallData, Person, Rec } from './model';
 import {
   CellValue, CollectionStats, Table, cellDate, content, emptyStats, findHeader, isImported, norm, rawText, readTables as readSheets, stableHash,
@@ -42,7 +46,7 @@ function sheetKind(name: string): Sheet | null {
 }
 
 export const readTables = (bytes: Uint8Array) =>
-  readSheets(bytes, (n) => sheetKind(n) !== null,
+  readSheets(bytes, (n) => sheetKind(n) !== null || isHandoffSheet(n),
     'In der Datei wurde keines der Blätter „Personen“, „Kontakte“, „Konten“, „Versicherungen“, „Verträge“, „Besitz“, „Digital“, „Dokumente“, „Vorsorge“ oder „Wünsche“ gefunden.');
 
 export interface ImportPlan {
@@ -55,11 +59,15 @@ export interface ImportPlan {
   sections: string[];
   warnings: string[];
   personNames: string[];
+  /** Weitergabe aus einer anderen App (dann bleibt alles andere unangetastet) */
+  source: HandoffSource | null;
 }
 
 type Draft<T> = Omit<T, 'updatedAt'> & { updatedAt?: number };
 
 const SHARED = /^(beide|gemeinsam|alle|haushalt|wir|-)$/;
+/** Vertragsnummern vergleichen ohne Leer- und Satzzeichen („HP 100-2“ = „HP1002“). */
+const numKey = (s: string) => norm(s).replace(/ /g, '');
 
 /** Auswahlfeld: passende Option suchen („Depot“ → „Depot“, „oder-Konto“ → „Gemeinschaftskonto (oder-Konto)“), sonst Text übernehmen. */
 export function matchOption(value: string, options: string[]): string {
@@ -131,14 +139,27 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
   const stats = per(emptyStats);
   const sheets = new Set<Collection>();
   const sections = new Set<string>();
+  const source = readHandoff(tables);
+  const prefix = source ? handoffPrefix(source) : null;
 
   const persons = new Map<string, Person>();
   for (const p of current.persons) if (!p.deleted) persons.set(norm(p.name), p);
   const touched = new Map<string, Person>();
+  const newPersons: string[] = [];
   const personByName = (name: string): Person => {
     const key = norm(name);
     let p = touched.get(key) ?? persons.get(key);
-    if (!p) { p = { id: 'xl-p-' + stableHash(key), name: name.trim(), updatedAt: 0 }; touched.set(key, p); }
+    if (!p && prefix) {
+      // Weitergabe: dieselbe Person heißt in der anderen App vielleicht etwas anders („Anna“ ↔ „Anna Muster“).
+      const first = key.split(' ')[0];
+      const alike = [...persons.values()].filter((x) => norm(x.fullName ?? '') === key || norm(x.name).split(' ')[0] === first);
+      if (alike.length === 1) p = touched.get(norm(alike[0].name)) ?? alike[0];
+    }
+    if (!p) {
+      p = { id: 'xl-p-' + stableHash(key), name: name.trim(), updatedAt: 0 };
+      if (prefix) newPersons.push(p.name);
+      touched.set(key, p);
+    }
     return p;
   };
   const personOf = (raw: CellValue | undefined): Person | undefined => {
@@ -182,6 +203,7 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
   const usedIds = new Set<string>();
   const fullSections = new Set<string>();
   const freshDirectives: Draft<Directive>[] = [];
+  const adopted = new Set<string>();
 
   // ---- Ordner-Abschnitte ----
   for (const t of tables) {
@@ -206,7 +228,7 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalte „${s.perPerson ? 'Person' : s.titleLabel}“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
     // Aus der App exportierte Datei (mit ID-Spalte): Sie enthält den ganzen Abschnitt – fehlende Zeilen wurden gelöscht
-    if (H.id !== undefined) fullSections.add(s.id);
+    if (H.id !== undefined && !prefix) fullSections.add(s.id);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r] ?? [];
       if (!row.some((v, i) => i !== H.id && v !== undefined && v !== null && text(v) !== '')) continue;
@@ -224,12 +246,23 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
       }
       const derived = idFor('e', `${s.id}|${person ? norm(person.name) : '*'}|${norm(title)}`);
       // ID aus der Datei, sonst aus Abschnitt, Person und Bezeichnung (eine kopierte Zeile mit doppelter ID wird neu angelegt)
-      const given = H.id !== undefined ? rawText(row[H.id]) : '';
+      let given = H.id !== undefined ? rawText(row[H.id]) : '';
+      if (prefix) given = given ? (given.startsWith(prefix) ? given : prefix + given) : prefix + derived;
+      const note = text(row[H.note]) || undefined;
+      // Weitergabe: vorhandenen Eintrag mit derselben Nummer ergänzen statt doppelt anlegen
+      const twin = prefix && fields.number ? current.entries.find((e) => !e.deleted && e.section === s.id && !e.id.startsWith(prefix)
+        && e.fields.number && numKey(e.fields.number) === numKey(fields.number) && !usedIds.has(e.id)) : undefined;
+      if (twin) {
+        usedIds.add(twin.id);
+        adopted.add(twin.id);
+        freshEntries.push({ ...twin, fields: { ...twin.fields, ...fields }, note: twin.note ?? note });
+        continue;
+      }
       const id = given && !usedIds.has(given) ? given : derived;
       usedIds.add(id);
       freshEntries.push({
         id,
-        section: s.id, personId: person?.id, title, fields, note: text(row[H.note]) || undefined,
+        section: s.id, personId: person?.id, title, fields, note,
       });
     }
   }
@@ -278,6 +311,8 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
   }
 
   if (undated.length) warnings.push(`Noch ohne Status, daher nicht übernommen (in der Datei ergänzen): ${undated.join(', ')}.`);
+  if (newPersons.length) warnings.push(`Neu im Notfallordner: ${newPersons.join(', ')}. Gibt es die Person schon unter einem anderen Namen, den Namen in einer der beiden Apps angleichen.`);
+  if (adopted.size) warnings.push(`${adopted.size} ${adopted.size === 1 ? 'Eintrag gab' : 'Einträge gab'} es schon mit derselben Vertragsnummer – ${adopted.size === 1 ? 'er wird' : 'sie werden'} ergänzt statt doppelt angelegt.`);
 
   // ---- Mit vorhandenen Daten vergleichen ----
   for (const p of touched.values()) {
@@ -301,7 +336,8 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
     }
   };
   if (sheets.has('entries')) {
-    diff('entries', freshEntries, (r) => sections.has((r as Entry).section) && (isImported(r.id) || fullSections.has((r as Entry).section)));
+    diff('entries', freshEntries, (r) => sections.has((r as Entry).section)
+      && (prefix ? r.id.startsWith(prefix) : isImported(r.id) || fullSections.has((r as Entry).section)));
   }
   // Vorsorgedokumente werden nie entfernt – sie tragen dieselbe ID wie in der App angelegte.
   if (sheets.has('directives')) diff('directives', freshDirectives, () => false);
@@ -309,6 +345,7 @@ export function planImport(tables: Table[], current: NotfallData): ImportPlan {
   return {
     upserts, removals, stats, sheets: [...sheets], sections: [...sections], warnings,
     personNames: [...new Set([...touched.values()].map((p) => p.name))],
+    source,
   };
 }
 
