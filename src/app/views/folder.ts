@@ -7,6 +7,7 @@ import { store } from '../store';
 import {
   Page, back, card, confirmDelete, dateInput, empty, field, flash, navRow, navigate, personSelect, refresh, row, section, selectInput, textArea, textInput, today, toolButton,
 } from '../ui';
+import { medicalIdRow } from './medicalid';
 
 export const folderPage = (): Page => ({
   id: 'folder', title: 'Ordner', large: true,
@@ -161,7 +162,7 @@ export function personPage(id: string): Page {
       const basics = [r('Vollständiger Name', p.fullName), p.birthDate ? row('Geboren', `${formatDE(p.birthDate)}${p.birthPlace ? ' in ' + p.birthPlace : ''}`) : null, r('Adresse', p.address), r('Telefon', p.phone, true),
         r('Krankenkasse', p.healthInsurer), r('Versichertennummer', p.healthInsuranceNo), r('Rentenversicherungsnummer', p.pensionNo), r('Steuer-ID', p.taxId)].filter(Boolean) as HTMLElement[];
       return h('div', { class: 'page stack' },
-        section('Für Ärzte und Rettungsdienst', ...(medical.length ? medical : [h('div', { class: 'row caption' }, 'Noch keine medizinischen Angaben.')])),
+        section('Für Ärzte und Rettungsdienst', ...(medical.length ? medical : [h('div', { class: 'row caption' }, 'Noch keine medizinischen Angaben.')]), medicalIdRow(p)),
         section('Stammdaten', ...(basics.length ? basics : [h('div', { class: 'row caption' }, 'Noch keine Stammdaten.')])),
         p.note ? section('Notiz', h('p', { class: 'pad-box sub prose-text' }, p.note)) : null,
         h('button', { class: 'secondary', onclick: () => navigate(personForm(p)) }, icon('edit'), ' Angaben bearbeiten'));

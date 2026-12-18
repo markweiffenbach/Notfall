@@ -408,3 +408,5 @@ textarea.text { resize: vertical; font-size: 14px; line-height: 1.4; }
 .backup-banner { width: 100%; text-align: left; }
 .field.inline .select { width: auto; max-width: 160px; }
 .banner ul { padding-left: 18px; margin: 4px 0; }
+.steps { margin: 8px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.4; }
+.row.column .kv-line .pill { white-space: nowrap; }

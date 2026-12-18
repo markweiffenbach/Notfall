@@ -9,6 +9,7 @@ import { store } from '../store';
 import { Page, card, navRow, navigate, section, today } from '../ui';
 import { directivePage } from './directives';
 import { entryPage, personPage, sectionPage } from './folder';
+import { medicalIdRow } from './medicalid';
 
 export const emergencyPage = (): Page => ({
   id: 'emergency', title: 'Ernstfall', large: true,
@@ -18,6 +19,8 @@ export const emergencyPage = (): Page => ({
       h('div', { class: 'banner bad' }, icon('alert', 'icon big'), h('div', null, h('div', { class: 'strong' }, 'Notruf 112'),
         h('p', { class: 'sub' }, 'Ärztlicher Bereitschaftsdienst 116 117 · Giftnotruf: Giftinformationszentrum des Bundeslands'))),
       first.length ? section('Zuerst anrufen', ...first.map(callRow)) : null,
+      section('Notfallpass auf dem iPhone', ...store.persons.map(medicalIdRow),
+        h('div', { class: 'row caption' }, 'Rettungskräfte sehen den Notfallpass auf dem Sperrbildschirm. Die App stellt die Angaben aus dem Ordner dafür zusammen.')),
       section('Checklisten', ...CHECKLISTS.map((c) => {
         const all = c.phases.flatMap((p) => p.items);
         const done = all.filter((i) => store.isChecked(checkId(c.id, i.id))).length;

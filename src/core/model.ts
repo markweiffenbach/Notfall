@@ -62,6 +62,8 @@ export interface Directive extends Rec {
 export interface Check extends Rec {
   done: boolean;
   date?: ISODate;
+  /** Notfallpass: Fingerabdruck der eingetragenen Angaben, um spätere Änderungen zu erkennen */
+  ref?: string;
 }
 
 export interface NotfallData {

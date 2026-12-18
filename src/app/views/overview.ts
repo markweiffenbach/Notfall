@@ -1,6 +1,6 @@
 // Reiter „Übersicht“: Ernstfall-Zugang, wie vollständig der Ordner ist, Überprüfung, Ausdruck.
 import { formatDE } from '../../core/dates';
-import type { Check } from '../../core/model';
+import type { Check, Person } from '../../core/model';
 import { Item, REVIEW_ID, overallLevel, personItems, progress, reviewDue, sharedItems } from '../../core/summary';
 import { h, icon } from '../dom';
 import { store } from '../store';
@@ -10,6 +10,8 @@ import { excelPage } from './excel';
 import { emergencyCard } from './emergency';
 import { personPage, sectionPage } from './folder';
 import { printPage } from './print';
+import { medicalIdOf, medicalIdPage } from './medicalid';
+import { passItem } from '../../core/medicalid';
 
 export const overviewPage = (): Page => ({
   id: 'overview', title: 'Notfallordner', large: true,
@@ -22,13 +24,13 @@ export const overviewPage = (): Page => ({
       backupBanner(),
       emergencyCard(),
       ...store.persons.map((p) => {
-        const items = personItems(p, store.entries, store.directives, t);
+        const items = allItems(p, t);
         const pr = progress(items);
-        return section(p.name, ...items.map((i) => itemRow(i, () => i.id === 'person' ? navigate(personPage(p.id)) : i.id === 'directives' ? switchTab('directives') : navigate(sectionPage('wuensche')))),
+        return section(p.name, ...items.map((i) => itemRow(i, () => i.id === 'person' ? navigate(personPage(p.id)) : i.id === 'directives' ? switchTab('directives') : i.id === 'notfallpass' ? navigate(medicalIdPage(p.id)) : navigate(sectionPage('wuensche')))),
           h('div', { class: 'row caption' }, `${pr.done} von ${pr.total} Punkten vollständig`));
       }),
       section('Gemeinsam', ...shared.map((i) => itemRow(i, () => navigate(sectionPage(i.id))))),
-      overallLevel(shared) === 'ok' && store.persons.every((p) => overallLevel(personItems(p, store.entries, store.directives, t)) === 'ok')
+      overallLevel(shared) === 'ok' && store.persons.every((p) => overallLevel(allItems(p, t)) === 'ok')
         ? h('div', { class: 'banner ok' }, icon('checkCircle', 'icon big'), h('div', { class: 'strong' }, 'Der Ordner ist vollständig')) : null,
       card(h('div', { class: 'card-title' }, icon('calendar', 'icon tiny'), ' Einmal im Jahr überprüfen'),
         h('p', { class: 'sub' }, review.date ? `Zuletzt überprüft am ${formatDE(review.date)}.` : 'Noch nie als überprüft markiert.'),
@@ -37,6 +39,8 @@ export const overviewPage = (): Page => ({
       navRowCard('printer', 'Ausdrucken & Notfallkarte', 'Papierfassung für den echten Ordner', () => navigate(printPage())));
   },
 });
+
+const allItems = (p: Person, t: string): Item[] => [...personItems(p, store.entries, store.directives, t), passItem(medicalIdOf(p).s)];
 
 function itemRow(i: Item, onclick: () => void): HTMLElement {
   return navRow([dot(i.level), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, i.label), h('div', { class: 'caption' }, i.detail)),

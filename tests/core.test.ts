@@ -8,6 +8,7 @@ import { Directive, Entry, NotfallData, Person, emptyData } from '../src/core/mo
 import { REVIEW_ID, directiveLevel, overallLevel, personItems, progress, reviewDue, sharedItems } from '../src/core/summary';
 import { matchBloodType, matchDirective, matchOption, overwrittenSince, planImport, readTables } from '../src/core/xlsximport';
 import { exportXlsx } from '../src/core/xlsxexport';
+import { fingerprint, medicalId, passItem, passState, vcard } from '../src/core/medicalid';
 import type { Entry as XEntry, Person as XPerson } from '../src/core/model';
 import { emptyData as xEmpty } from '../src/core/model';
 
@@ -263,6 +264,45 @@ test('Weitergabe aus der Gesundheits-App: nur Personenangaben, ähnliche Namen w
   assert.equal(anna.bloodType, 'A+', 'nicht weitergegebene Angaben bleiben');
   assert.equal(anna.doctor, 'Dr. Früher', 'leere Zelle ändert nichts');
   assert.ok(plan.warnings.some((w) => w.includes('Neu im Notfallordner: Ben Beispiel')));
+});
+
+test('Notfallpass: Felder, Kontakte, Stand seit dem Eintragen', () => {
+  const anna: Person = { id: 'p1', updatedAt: 1, name: 'Anna', fullName: 'Anna Muster', birthDate: '1970-04-03', bloodType: 'A+', allergies: 'Penicillin (Ausschlag)',
+    medication: 'Ramipril 5 mg\n  ASS 100 ', conditions: 'Bluthochdruck', implants: 'Stent (2021)', doctor: 'Dr. Haus', doctorPhone: '06232 1234',
+    healthInsurer: 'Muster BKK', healthInsuranceNo: 'A123456789', taxId: '12 345 678 901', address: 'Musterweg 1' };
+  const ben: Person = { id: 'p2', updatedAt: 1, name: 'Ben', phone: '0170 111' };
+  const entries: Entry[] = [
+    { id: 'k1', updatedAt: 1, section: 'kontakte', title: 'Petra Muster', fields: { role: 'Im Notfall zuerst anrufen', phone: '0151 222', relation: 'Schwester' } },
+    { id: 'k2', updatedAt: 1, section: 'kontakte', title: 'Ben (Handy)', fields: { role: 'Im Notfall zuerst anrufen', phone: '0170111' } },
+    { id: 'k3', updatedAt: 1, section: 'kontakte', title: 'Anna Muster', fields: { role: 'Im Notfall zuerst anrufen', phone: '0160 333' } },
+    { id: 'k4', updatedAt: 1, section: 'kontakte', title: 'Steuerberater', fields: { role: 'Steuerberater', phone: '0621 9' } },
+  ];
+  const directives: Directive[] = [{ id: 'd1', updatedAt: 1, personId: 'p1', typeId: 'patientenverfuegung', status: 'vorhanden', location: 'Ordner im Arbeitszimmer' }];
+  const m = medicalId(anna, [anna, ben], entries, directives);
+  const f = Object.fromEntries(m.fields.map((x) => [x.id, x.value]));
+  assert.equal(f.name, 'Anna Muster');
+  assert.equal(f.birth, '03.04.1970');
+  assert.equal(f.medication, 'Ramipril 5 mg\nASS 100');
+  assert.equal(f.notes, 'Implantate: Stent (2021)\nHausarzt: Dr. Haus, Tel. 06232 1234\nKrankenversicherung: Muster BKK\nPatientenverfügung vorhanden – liegt: Ordner im Arbeitszimmer');
+  const all = m.fields.map((x) => x.value).join(' ');
+  for (const secret of ['A123456789', '12 345 678 901', 'Musterweg']) assert.ok(!all.includes(secret), `${secret} gehört nicht auf den Sperrbildschirm`);
+  // Ben als Person, Petra als Notfallkontakt; Bens zweiter Eintrag (gleiche Nummer) und Anna selbst nicht
+  assert.deepEqual(m.contacts.map((c) => c.name), ['Ben', 'Petra Muster']);
+  assert.deepEqual(m.missing, []);
+  assert.deepEqual(medicalId(ben, [anna, ben], [], []).missing, ['Blutgruppe', 'Geburtsdatum', 'Notfallkontakt mit Telefonnummer']);
+  // Stand
+  assert.equal(passState(m, undefined).state, 'never');
+  const check = { id: 'notfallpass:p1', updatedAt: 1, done: true, date: '2026-12-01', ref: fingerprint(m) };
+  assert.deepEqual(passState(m, check), { state: 'current', date: '2026-12-01' });
+  assert.equal(passItem(passState(m, check)).level, 'ok');
+  const later = medicalId({ ...anna, medication: 'Ramipril 10 mg' }, [anna, { ...ben, phone: '0170 999' }], entries, directives);
+  const st = passState(later, check);
+  assert.deepEqual(st, { state: 'changed', date: '2026-12-01', changed: ['Medikamente', 'Notfallkontakte'] });
+  assert.equal(passItem(st).detail, 'Seit dem Eintragen geändert: Medikamente, Notfallkontakte');
+  assert.ok(!check.ref.includes('Ramipril'), 'nur Prüfsummen, keine Inhalte');
+  // vCard
+  const card = vcard({ id: 'x', name: 'Petra Muster', phone: '0151 222', relation: 'Schwester; Patin' });
+  assert.ok(card.includes('N:Muster;Petra;;;\r\n') && card.includes('TEL;TYPE=CELL:0151 222') && card.includes('NOTE:Schwester\\; Patin'));
 });
 
 for (const [name, fn] of tests) {
