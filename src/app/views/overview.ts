@@ -12,6 +12,7 @@ import { personPage, sectionPage } from './folder';
 import { printPage } from './print';
 import { medicalIdOf, medicalIdPage } from './medicalid';
 import { passItem } from '../../core/medicalid';
+import { device } from '../../shared/device';
 
 export const overviewPage = (): Page => ({
   id: 'overview', title: 'Notfallordner', large: true,
@@ -68,6 +69,6 @@ function backupBanner(): HTMLElement | null {
   const days = store.daysSinceBackup();
   return h('button', { class: 'banner warn backup-banner', onclick: () => navigate(exchangePage()) }, icon('archive', 'icon big'),
     h('div', { class: 'grow' }, h('div', { class: 'strong' }, days === null ? 'Noch keine Sicherung' : `Letzte Sicherung vor ${days} Tagen`),
-      h('p', { class: 'sub' }, 'Die Daten liegen nur auf diesem iPhone. Jetzt eine verschlüsselte Sicherung per AirDrop ans andere iPhone senden oder in „Dateien“ sichern.')),
+      h('p', { class: 'sub' }, `Die Daten liegen nur auf ${device.diesem}. Jetzt eine verschlüsselte Sicherung per AirDrop ans andere iPhone senden oder in „Dateien“ sichern.`)),
     icon('back', 'icon chevron'));
 }
